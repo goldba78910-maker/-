@@ -30,6 +30,7 @@ class RecorderService : Service() {
     private var videoCodec: MediaCodec? = null
     private var audioCodec: MediaCodec? = null
     private var muxer: MediaMuxer? = null
+    private var outputPfd: android.os.ParcelFileDescriptor? = null
     private var audioRecord: AudioRecord? = null
     private var videoTrack = -1
     private var audioTrack = -1
@@ -74,10 +75,10 @@ class RecorderService : Service() {
             }
             outputUri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("저장 파일을 만들 수 없습니다.")
-            val pfd = contentResolver.openFileDescriptor(outputUri!!, "w")
+            outputPfd = contentResolver.openFileDescriptor(outputUri!!, "w")
                 ?: throw IllegalStateException("저장 파일을 열 수 없습니다.")
-            muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            pfd.close()
+            // MediaMuxer가 기록을 마칠 때까지 파일 디스크립터를 열어 둡니다.
+            muxer = MediaMuxer(outputPfd!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
             val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -220,6 +221,14 @@ class RecorderService : Service() {
 
     private fun stopRecording() {
         if (!running.getAndSet(false)) {
+            try { muxer?.release() } catch (_: Exception) {}
+            muxer = null
+            try { outputPfd?.close() } catch (_: Exception) {}
+            outputPfd = null
+            outputUri?.let { uri ->
+                try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+            }
+            outputUri = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -232,6 +241,9 @@ class RecorderService : Service() {
         try { videoCodec?.stop(); videoCodec?.release() } catch (_: Exception) {}
         try { audioRecord?.release() } catch (_: Exception) {}
         try { if (muxerStarted) muxer?.stop(); muxer?.release() } catch (_: Exception) {}
+        muxer = null
+        try { outputPfd?.close() } catch (_: Exception) {}
+        outputPfd = null
         outputUri?.let {
             val values = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
             try { contentResolver.update(it, values, null, null) } catch (_: Exception) {}
