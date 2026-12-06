@@ -244,9 +244,19 @@ class RecorderService : Service() {
         muxer = null
         try { outputPfd?.close() } catch (_: Exception) {}
         outputPfd = null
-        outputUri?.let {
+        outputUri?.let { savedUri ->
             val values = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-            try { contentResolver.update(it, values, null, null) } catch (_: Exception) {}
+            try {
+                contentResolver.update(savedUri, values, null, null)
+                // 녹화가 완전히 저장된 뒤 방금 만든 동영상을 엽니다.
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(savedUri, "video/mp4")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(viewIntent)
+            } catch (e: Exception) {
+                android.util.Log.e("ScreenRecorder", "saved video could not be opened", e)
+            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
